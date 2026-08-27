@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% block title %}{{ site.name }} - TeamSpace{% endblock %}
+{% block body_attrs %} data-site-id="{{ site.id }}"{% endblock %}
+{% block content %}
+
+<nav aria-label="breadcrumb">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="{{ url_for('sites.dashboard') }}">Sites</a></li>
+    <li class="breadcrumb-item"><a href="{{ url_for('sites.view_site', id=site.id) }}">{{ site.name }}</a></li>
+    {% for b in breadcrumbs %}
+      <li class="breadcrumb-item"><a href="{{ url_for('sites.view_site', id=site.id, folder=b.id) }}">{{ b.name }}</a></li>
+    {% endfor %}
+  </ol>
+</nav>
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div>
+    <h3 class="mb-0">{{ site.name }}</h3>
+    <span class="badge bg-secondary text-uppercase">{{ role }}</span>
+  </div>
+  <div>
+    {% if role in ('editor', 'owner') %}
+      <button class="btn btn-outline-primary btn-sm" data-bs-toggle="modal" data-bs-target="#newFolderModal">
+        <i class="bi bi-folder-plus"></i> New folder
+      </button>
+      <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#uploadModal">
+        <i class="bi bi-upload"></i> Upload file
+      </button>
+    {% endif %}
+    {% if role == 'owner' %}
+      <button class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#membersModal">
+        <i class="bi bi-people"></i> Members
+      </button>
+    {% endif %}
+    {% if role == 'owner' and site.owner_id == current_user.id %}
+      <button class="btn btn-outline-danger btn-sm" data-bs-toggle="modal" data-bs-target="#deleteSiteModal">
+        <i class="bi bi-trash"></i> Delete site
+      </button>
+    {% endif %}
+  </div>
+</div>
+
+{% if folders|length == 0 and files|length == 0 %}
+  <div class="alert alert-light border">This folder is empty.</div>
+{% endif %}
+
+<div class="list-group mb-4">
+  {% for f in folders %}
+    <div class="list-group-item d-flex align-items-center justify-content-between">
+      <a href="{{ url_for('sites.view_site', id=site.id, folder=f.id) }}" class="text-decoration-none text-dark d-flex align-items-center flex-grow-1">
+        <i class="bi bi-folder-fill text-warning me-2 fs-5"></i> {{ f.name }}
+      </a>
+      {% if role in ('editor', 'owner') %}
+      <form action="{{ url_for('sites.delete_folder', site_id=site.id, folder_id=f.id) }}" method="POST" class="d-inline"
+            onsubmit="return confirm('Delete \'{{ f.name }}\' and everything inside it? This can\'t be undone.');">
+        <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+      </form>
+      {% endif %}
+    </div>
+  {% endfor %}
+  {% for file in files %}
+    <div class="list-group-item d-flex align-items-center justify-content-between">
+      <a href="{{ url_for('files.view_file', site_id=site.id, file_id=file.id) }}" class="text-decoration-none text-dark d-flex align-items-center flex-grow-1">
+        <i class="bi bi-file-earmark-text text-primary me-2 fs-5"></i>
+        <span>{{ file.original_name }}</span>
+        <span class="text-muted small ms-3">({{ (file.size / 1024) | round(1) }} KB &middot; by {{ file.uploader.name }})</span>
+      </a>
+      <span>
+        <a href="{{ url_for('files.download_file', site_id=site.id, file_id=file.id) }}" class="btn btn-sm btn-outline-secondary">
+          <i class="bi bi-download"></i>
+        </a>
+        {% if role in ('editor', 'owner') %}
+        <form action="{{ url_for('files.delete_file', site_id=site.id, file_id=file.id) }}{% if current_folder %}?folder={{ current_folder.id }}{% endif %}" method="POST" class="d-inline">
+          <button class="btn btn-sm btn-outline-danger" onclick="return confirm('Delete this file?')"><i class="bi bi-trash"></i></button>
+        </form>
+        {% endif %}
+      </span>
+    </div>
+  {% endfor %}
+</div>
+
+<div class="modal fade" id="newFolderModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="POST" action="{{ url_for('sites.create_folder', site_id=site.id) }}">
+        <input type="hidden" name="parent_id" value="{{ current_folder.id if current_folder else '' }}">
+        <div class="modal-header">
+          <h5 class="modal-title">New folder</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <input type="text" name="name" class="form-control" placeholder="Folder name" required>
+        </div>
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-primary">Create</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="uploadModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form method="POST" action="{{ url_for('files.upload_file', site_id=site.id) }}" enctype="multipart/form-data">
+        <input type="hidden" name="folder_id" value="{{ current_folder.id if current_folder else '' }}">
+        <div class="modal-header">
+          <h5 class="modal-title">Upload file</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <input type="file" name="file" class="form-control" required>
+          <p class="text-muted small mt-2 mb-0">Max size 50MB.</p>
+        </div>
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-primary">Upload</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="membersModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">Site members</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <ul class="list-group mb-3">
+          {% for m in members %}
+            <li class="list-group-item d-flex justify-content-between align-items-center">
+              <span>{{ m.user.name }} <span class="text-muted small">({{ m.user.email }})</span></span>
+              <span>
+                <span class="badge bg-secondary text-uppercase me-2">{{ m.role }}</span>
+                {% if m.user_id != site.owner_id %}
+                <form action="{{ url_for('sites.remove_member', site_id=site.id, user_id=m.user_id) }}" method="POST" class="d-inline">
+                  <button class="btn btn-sm btn-outline-danger">Remove</button>
+                </form>
+                {% endif %}
+              </span>
+            </li>
+          {% endfor %}
+        </ul>
+        <form method="POST" action="{{ url_for('sites.add_member', site_id=site.id) }}" class="row g-2">
+          <div class="col-7">
+            <input type="email" name="email" class="form-control" placeholder="Emails, comma-separated" multiple required>
+            <div class="form-text">You can add several at once, e.g. a@x.com, b@x.com</div>
+          </div>
+          <div class="col-3">
+            <select name="role" class="form-select">
+              <option value="viewer">Viewer</option>
+              <option value="editor">Editor</option>
+              <option value="owner">Owner</option>
+            </select>
+          </div>
+          <div class="col-2">
+            <button type="submit" class="btn btn-primary w-100">Add</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% if role == 'owner' and site.owner_id == current_user.id %}
+<div class="modal fade" id="deleteSiteModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title text-danger"><i class="bi bi-exclamation-triangle"></i> Delete site</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <form method="POST" action="{{ url_for('sites.delete_site', site_id=site.id) }}">
+        <div class="modal-body">
+          <p>This permanently deletes <strong>{{ site.name }}</strong> — every folder, file, comment, and member. This can't be undone.</p>
+          <label class="form-label">Type <strong>{{ site.name }}</strong> to confirm:</label>
+          <input type="text" name="confirm_name" class="form-control" autocomplete="off" required>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-danger">Delete this site</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% endblock %}

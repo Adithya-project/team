@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}TeamSpace{% endblock %}</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <style>
+    /* Command bar: prominent, AI-themed, persistent on every page. */
+    .ai-bar { background: linear-gradient(90deg, #4f46e5, #7c3aed); }
+    .ai-bar input { border: 0; box-shadow: none; }
+    .ai-bar input:focus { box-shadow: 0 0 0 3px rgba(255,255,255,.4); }
+    .ai-result {
+      position: fixed; right: 1.5rem; bottom: 1.5rem; max-width: 28rem;
+      z-index: 1080; white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body{% block body_attrs %}{% endblock %}>{% if current_user.is_authenticated %}
+<nav class="navbar navbar-expand-lg navbar-dark bg-primary mb-0">
+  <div class="container">
+    <a class="navbar-brand fw-bold" href="{{ url_for('sites.dashboard') }}">
+      <i class="bi bi-grid-1x2-fill"></i> TeamSpace
+    </a>
+    <form class="d-flex ms-auto me-3" action="{{ url_for('sites.search') }}" method="GET">
+      <input class="form-control form-control-sm me-2" type="search" name="q" placeholder="Search files & folders...">
+      <button class="btn btn-sm btn-light" type="submit"><i class="bi bi-search"></i></button>
+    </form>
+    <span class="navbar-text text-white me-3">{{ current_user.name }}</span>
+    <form action="{{ url_for('auth.logout') }}" method="POST" class="d-inline">
+      <button class="btn btn-sm btn-outline-light" type="submit">Logout</button>
+    </form>
+  </div>
+</nav>
+<div class="ai-bar py-2 mb-4">
+  <div class="container">
+    <form id="ai-command-form" class="d-flex align-items-center" onsubmit="return aiSubmit(event)">
+      <i class="bi bi-stars text-white me-2 fs-5"></i>
+      <input id="ai-command-input"
+             class="form-control form-control-sm me-2"
+             type="text"
+             autocomplete="off"
+             placeholder='Try: "create a folder called Invoices in Finance" or "share report.pdf with john@office.com"'>
+      <button class="btn btn-sm btn-light" type="submit"><i class="bi bi-magic"></i> Ask</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<div class="container pb-5">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      {% for category, message in messages %}
+        <div class="alert alert-{{ 'danger' if category == 'danger' else category }} py-2">{{ message }}</div>
+      {% endfor %}
+    {% endif %}
+  {% endwith %}
+
+  {% block content %}{% endblock %}
+</div>
+
+<div id="ai-result" class="ai-result alert alert-info shadow d-none" role="alert"></div>
+<input type="file" id="ai-upload-input" class="d-none">
+
+{% if current_user.is_authenticated %}
+<script>
+  // The command bar is global; it knows the current site (if any) from a
+  // data-attribute the page sets on <body>.
+  function aiSubmit(e) {
+    e.preventDefault();
+    const input = document.getElementById('ai-command-input');
+    const text = input.value.trim();
+    if (!text) return false;
+    const siteId = document.body.dataset.siteId || '';
+    const out = document.getElementById('ai-result');
+    out.classList.remove('d-none', 'alert-danger', 'alert-success', 'alert-info');
+    out.classList.add('alert-info');
+    out.textContent = 'Thinking…';
+    fetch('{{ url_for("ai.command") }}', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text, site_id: siteId ? parseInt(siteId, 10) : null}),
+    })
+      .then(r => r.json().then(j => ({status: r.status, body: j})))
+      .then(({status, body}) => {
+        if (body.ok) {
+          out.classList.replace('alert-info', 'alert-success');
+          out.textContent = body.message || 'Done.';
+          if (body.start_upload) {
+            // AI resolved the target site (and folder, if named); now let
+            // the browser's own file picker do what only the browser can —
+            // read the person's local disk. Selecting a file uploads it
+            // immediately, straight into that folder if one was resolved.
+            openAiUploadPicker(body.start_upload, out);
+          } else if (body.redirect) {
+            setTimeout(() => { window.location.href = body.redirect; }, 800);
+          }
+        } else {
+          out.classList.replace('alert-info', 'alert-danger');
+          out.textContent = body.message || 'Something went wrong.';
+        }
+      })
+      .catch(err => {
+        out.classList.replace('alert-info', 'alert-danger');
+        out.textContent = 'Network error: ' + err;
+      });
+    return false;
+  }
+
+  function openAiUploadPicker(target, out) {
+    const {site_id, site_name, folder_id, folder_name} = target;
+    const destLabel = folder_name ? `${folder_name} in ${site_name}` : site_name;
+    const picker = document.getElementById('ai-upload-input');
+    picker.value = '';  // reset so re-picking the same file still fires 'change'
+    picker.onchange = function () {
+      const file = picker.files[0];
+      if (!file) return;
+      out.classList.remove('alert-success', 'alert-danger');
+      out.classList.add('alert-info');
+      out.textContent = `Uploading "${file.name}" to ${destLabel}…`;
+
+      const formData = new FormData();
+      formData.append('file', file);
+      if (folder_id) formData.append('folder_id', folder_id);
+
+      fetch(`/sites/${site_id}/upload`, {
+        method: 'POST',
+        body: formData,
+      })
+        .then(r => {
+          // The upload route redirects back to the site page on success.
+          out.classList.replace('alert-info', 'alert-success');
+          out.textContent = `Uploaded "${file.name}" to ${destLabel}.`;
+          const dest = folder_id ? `/sites/${site_id}?folder=${folder_id}` : `/sites/${site_id}`;
+          setTimeout(() => { window.location.href = dest; }, 800);
+        })
+        .catch(err => {
+          out.classList.replace('alert-info', 'alert-danger');
+          out.textContent = 'Upload failed: ' + err;
+        });
+    };
+    picker.click();
+  }
+</script>
+{% endif %}
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
